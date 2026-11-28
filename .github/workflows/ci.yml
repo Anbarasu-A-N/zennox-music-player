@@ -50,6 +50,12 @@ jobs:
           codesign --verify --deep --strict "$APP"
           codesign -d --entitlements - "$APP"
           lipo -archs "$APP/Contents/MacOS/Zennox Music Player"
+          IOS_APP="apps/apple/build-ios/Build/Products/Debug-iphonesimulator/Zennox Music Player.app"
+          if plutil -p "$IOS_APP/Info.plist" | grep -A2 UIBackgroundModes | grep -q audio; then
+            echo "iOS background audio: enabled"
+          else
+            echo "::error::UIBackgroundModes audio missing from the iOS Info.plist"; exit 1
+          fi
           ditto -c -k --keepParent "$APP" Zennox-Music-Player-macOS.zip
           shasum -a 256 Zennox-Music-Player-macOS.zip > SHA256SUMS
           cat SHA256SUMS

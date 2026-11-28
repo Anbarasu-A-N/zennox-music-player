@@ -26,6 +26,11 @@ public final class PlayerModel {
     @ObservationIgnored private var nextToken = 0
     @ObservationIgnored private var recordedCurrent = false
     @ObservationIgnored private var ticker: Task<Void, Never>?
+    #if canImport(MediaPlayer)
+    @ObservationIgnored private var nowPlaying: NowPlayingController?
+    #endif
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var resumeAfterInterruption = false
     /// Called after a play is recorded, so lists like Recently Played can refresh.
     @ObservationIgnored public var onPlayRecorded: (() -> Void)?
 
@@ -36,6 +41,10 @@ public final class PlayerModel {
         self.locate = locate
         self.didPlay = didPlay
         engine.onSegmentFinished = { [weak self] token in self?.segmentFinished(token) }
+        #if canImport(MediaPlayer)
+        nowPlaying = NowPlayingController(player: self)
+        #endif
+        observeAudioSession()
     }
 
     public var hasTrack: Bool { current != nil }
@@ -65,20 +74,28 @@ public final class PlayerModel {
     }
 
     public func togglePlayPause() {
-        guard current != nil else { return }
-        if isPlaying {
-            engine.pause()
-            isPlaying = false
-            stopTicker()
-        } else {
-            do {
-                if engine.currentToken == nil { startCurrent(at: position); return }
-                try engine.resume()
-                isPlaying = true
-                startTicker()
-            } catch {
-                message = "Couldn’t resume playback: \(error.localizedDescription)"
-            }
+        if isPlaying { pause() } else { resume() }
+    }
+
+    public func pause() {
+        guard current != nil, isPlaying else { return }
+        engine.pause()
+        isPlaying = false
+        position = engine.currentTime
+        stopTicker()
+        publishNowPlaying()
+    }
+
+    public func resume() {
+        guard current != nil, !isPlaying else { return }
+        do {
+            if engine.currentToken == nil { startCurrent(at: position); return }
+            try engine.resume()
+            isPlaying = true
+            startTicker()
+            publishNowPlaying()
+        } catch {
+            message = "Couldn’t resume playback: \(error.localizedDescription)"
         }
     }
 
@@ -104,6 +121,7 @@ public final class PlayerModel {
             try engine.seek(to: min(max(0, seconds), duration))
             position = engine.currentTime
             refreshPrescheduled()
+            publishNowPlaying()
         } catch {
             message = "Couldn’t seek: \(error.localizedDescription)"
         }
@@ -123,6 +141,7 @@ public final class PlayerModel {
     public func setRate(_ newRate: Float) {
         engine.rate = newRate
         rate = engine.rate
+        publishNowPlaying()
     }
 
     // MARK: Engine plumbing
@@ -146,6 +165,7 @@ public final class PlayerModel {
             isPlaying = true
             startTicker()
             refreshPrescheduled()
+            publishNowPlaying()
         } catch {
             message = "Can’t play “\(rows[id]?.title ?? "this song")”: \(Self.describe(error))"
             if attempts + 1 < queue.items.count, queue.advance(userInitiated: true) != nil {
@@ -180,6 +200,7 @@ public final class PlayerModel {
             duration = (try? openFile(playing)).map { Double($0.length) / $0.processingFormat.sampleRate } ?? duration
             position = 0
             refreshPrescheduled()
+            publishNowPlaying()
         } else {
             startCurrent()
         }
@@ -219,6 +240,45 @@ public final class PlayerModel {
         stopTicker()
         position = 0
         if !keepCurrent { current = nil; duration = 0 }
+        publishNowPlaying()
+    }
+
+    private func publishNowPlaying() {
+        #if canImport(MediaPlayer)
+        nowPlaying?.update(track: current, isPlaying: isPlaying, position: position, duration: duration, rate: rate)
+        #endif
+    }
+
+    /// iPhone: pause for calls/Siri/other apps and resume afterwards when the system says so;
+    /// pause when headphones are unplugged so audio never jumps to the speaker.
+    private func observeAudioSession() {
+        #if os(iOS)
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let info = note.userInfo ?? [:]
+            let type = (info[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let options = (info[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch type {
+                case .began:
+                    self.resumeAfterInterruption = self.isPlaying
+                    self.pause()
+                case .ended:
+                    if options.contains(.shouldResume), self.resumeAfterInterruption { self.resume() }
+                    self.resumeAfterInterruption = false
+                default:
+                    break
+                }
+            }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            MainActor.assumeIsolated {
+                if reason == .oldDeviceUnavailable { self?.pause() }
+            }
+        })
+        #endif
     }
 
     private func startTicker() {
