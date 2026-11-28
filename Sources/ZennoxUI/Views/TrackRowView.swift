@@ -5,6 +5,7 @@ import ZennoxCore
 /// DESIGN.md §4 track row: artwork, title + artist/album, quality badge, duration, favourite.
 struct TrackRowView: View {
     let track: TrackRow
+    var isCurrent = false
     let onToggleFavorite: () -> Void
 
     private var subtitle: String {
@@ -17,7 +18,14 @@ struct TrackRowView: View {
         HStack(spacing: 12) {
             ArtworkPlaceholder(size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title).font(.body).lineLimit(1)
+                HStack(spacing: 6) {
+                    if isCurrent {
+                        Image(systemName: "speaker.wave.2.fill").font(.caption).foregroundStyle(ZennoxTheme.accent)
+                            .accessibilityLabel("Now playing")
+                    }
+                    Text(track.title).font(.body).lineLimit(1)
+                        .foregroundStyle(isCurrent ? ZennoxTheme.accent : Color.primary)
+                }
                 if isUnavailable {
                     Label(track.status == .missing ? "File missing" : "Not accessible", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(ZennoxTheme.warning)

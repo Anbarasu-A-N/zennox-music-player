@@ -16,7 +16,24 @@ struct TrackListView: View {
                 ContentUnavailableView(emptyTitle, systemImage: "music.note.list", description: Text(emptyMessage))
             } else {
                 List(tracks, id: \.id) { track in
-                    TrackRowView(track: track) { model.toggleFavorite(track) }
+                    TrackRowView(track: track, isCurrent: isCurrent(track)) { model.toggleFavorite(track) }
+                        .contentShape(Rectangle())
+                        #if os(macOS)
+                        .onTapGesture(count: 2) { play(track) }
+                        #else
+                        .onTapGesture { play(track) }
+                        #endif
+                        .contextMenu {
+                            Button { play(track) } label: { Label("Play", systemImage: "play") }
+                            #if canImport(AVFoundation)
+                            Button { model.player.playNext([track]) } label: { Label("Play Next", systemImage: "text.insert") }
+                            Button { model.player.addToQueue([track]) } label: { Label("Add to Queue", systemImage: "text.append") }
+                            #endif
+                            Button { model.toggleFavorite(track) } label: {
+                                Label(track.isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                                      systemImage: track.isFavorite ? "heart.slash" : "heart")
+                            }
+                        }
                 }
             }
         }
@@ -38,6 +55,23 @@ struct TrackListView: View {
                 }
             }
         }
+    }
+}
+
+extension TrackListView {
+    func play(_ track: TrackRow) {
+        #if canImport(AVFoundation)
+        guard let index = tracks.firstIndex(where: { $0.id == track.id }) else { return }
+        model.player.play(tracks, startAt: index)
+        #endif
+    }
+
+    func isCurrent(_ track: TrackRow) -> Bool {
+        #if canImport(AVFoundation)
+        return model.player.current?.id == track.id
+        #else
+        return false
+        #endif
     }
 }
 

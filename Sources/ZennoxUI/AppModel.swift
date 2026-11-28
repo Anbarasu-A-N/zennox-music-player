@@ -52,6 +52,9 @@ public final class AppModel {
     public private(set) var isScanning = false
     public private(set) var statusMessage: String?
     public var errorMessage: String?
+    #if canImport(AVFoundation)
+    public let player: PlayerModel
+    #endif
 
     private let store: LibraryStore
     private let databasePath: String
@@ -60,8 +63,14 @@ public final class AppModel {
     public init(databasePath: String? = nil) throws {
         let path = try databasePath ?? Self.defaultDatabasePath()
         self.databasePath = path
-        store = try LibraryStore(database: SQLiteDatabase(path: path))
-        localSource = try store.addSource(kind: .local, displayName: "This device")
+        let library = try LibraryStore(database: SQLiteDatabase(path: path))
+        store = library
+        localSource = try library.addSource(kind: .local, displayName: "This device")
+        #if canImport(AVFoundation)
+        player = PlayerModel(locate: { try? library.playbackLocation($0) },
+                             didPlay: { id, ms in try? library.recordPlay(id, msPlayed: ms) })
+        player.onPlayRecorded = { [weak self] in self?.reload() }
+        #endif
         reload()
     }
 

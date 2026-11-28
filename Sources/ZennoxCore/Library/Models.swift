@@ -106,6 +106,14 @@ public struct RemoteTrack: Equatable, Sendable {
     public let status: TrackStatus
 }
 
+/// Where a track's audio can be read from.
+public enum PlaybackLocation: Equatable, Sendable {
+    /// A local file. `rootPath` + `rootAccessToken` identify the folder grant that opens it.
+    case local(path: String, rootPath: String?, rootAccessToken: String?)
+    /// A Google Drive file, read through the Drive API.
+    case googleDrive(fileID: String, accountID: String)
+}
+
 public struct TrackSummary: Equatable, Sendable {
     public let id: TrackID
     public let title: String

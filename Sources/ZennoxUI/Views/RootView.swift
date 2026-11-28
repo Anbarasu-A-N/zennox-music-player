@@ -40,7 +40,14 @@ public struct RootView: View {
                                 .keyboardShortcut("o", modifiers: [.command])
                         }
                     }
-                    .safeAreaInset(edge: .bottom) { statusBar }
+                    .safeAreaInset(edge: .bottom) {
+                        VStack(spacing: 0) {
+                            statusBar
+                            #if canImport(AVFoundation)
+                            PlayerBar(player: model.player)
+                            #endif
+                        }
+                    }
             }
         }
         .tint(ZennoxTheme.accent)

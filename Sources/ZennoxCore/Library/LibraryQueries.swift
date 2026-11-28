@@ -123,6 +123,19 @@ extension LibraryStore {
                          [.int(track.rawValue), .int(time ?? currentTime()), .int(max(0, msPlayed))])
     }
 
+    public func playbackLocation(_ track: TrackID) throws -> PlaybackLocation? {
+        guard let r = try database.query("""
+            SELECT t.path, t.external_id, s.kind, s.account_id, r.display_path, r.access_token
+            FROM track t JOIN source s ON s.id = t.source_id LEFT JOIN library_root r ON r.id = t.root_id
+            WHERE t.id = ?;
+            """, [.int(track.rawValue)]).first else { return nil }
+        if r.text("kind") == SourceKind.googleDrive.rawValue, let id = r.text("external_id") {
+            return .googleDrive(fileID: id, accountID: r.text("account_id") ?? "")
+        }
+        guard let path = r.text("path") else { return nil }
+        return .local(path: path, rootPath: r.text("display_path"), rootAccessToken: r.text("access_token"))
+    }
+
     // MARK: Search
 
     /// Prefix search over title, artist, album and album artist; accent- and case-insensitive.

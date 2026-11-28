@@ -1,0 +1,260 @@
+#if canImport(SwiftUI) && canImport(AVFoundation)
+import AVFoundation
+import Foundation
+import Observation
+import ZennoxCore
+
+/// Playback state for the UI: the queue (ZennoxCore), the audio engine and what is on screen.
+@MainActor
+@Observable
+public final class PlayerModel {
+    public private(set) var queue = PlaybackQueue()
+    public private(set) var current: TrackRow?
+    public private(set) var isPlaying = false
+    public private(set) var position: Double = 0
+    public private(set) var duration: Double = 0
+    public private(set) var rate: Float = 1
+    public private(set) var outputSampleRate: Double = 0
+    public var message: String?
+
+    @ObservationIgnored private let engine = AudioEngine()
+    @ObservationIgnored private let locate: (TrackID) -> PlaybackLocation?
+    @ObservationIgnored private let didPlay: (TrackID, Int64) -> Void
+    @ObservationIgnored private var rows: [TrackID: TrackRow] = [:]
+    @ObservationIgnored private var scopes: [String: SecurityScopedBookmark.ScopedAccess] = [:]
+    @ObservationIgnored private var tokenTrack: [Int: TrackID] = [:]
+    @ObservationIgnored private var nextToken = 0
+    @ObservationIgnored private var recordedCurrent = false
+    @ObservationIgnored private var ticker: Task<Void, Never>?
+    /// Called after a play is recorded, so lists like Recently Played can refresh.
+    @ObservationIgnored public var onPlayRecorded: (() -> Void)?
+
+    /// A play counts after 30 s, or when a shorter track finishes.
+    static let countAsPlayedAfter: Double = 30
+
+    public init(locate: @escaping (TrackID) -> PlaybackLocation?, didPlay: @escaping (TrackID, Int64) -> Void) {
+        self.locate = locate
+        self.didPlay = didPlay
+        engine.onSegmentFinished = { [weak self] token in self?.segmentFinished(token) }
+    }
+
+    public var hasTrack: Bool { current != nil }
+    public var upNext: [TrackRow] { queue.upNext.compactMap { rows[$0] } }
+
+    // MARK: Commands
+
+    /// Plays `tracks` starting at `index` (the list becomes the queue).
+    public func play(_ tracks: [TrackRow], startAt index: Int) {
+        remember(tracks)
+        queue.load(tracks.map(\.id), startAt: index, shuffle: queue.isShuffled)
+        startCurrent()
+    }
+
+    public func playNext(_ tracks: [TrackRow]) {
+        remember(tracks)
+        let wasEmpty = queue.isEmpty
+        queue.playNext(tracks.map(\.id))
+        if wasEmpty { startCurrent() } else { refreshPrescheduled() }
+    }
+
+    public func addToQueue(_ tracks: [TrackRow]) {
+        remember(tracks)
+        let wasEmpty = queue.isEmpty
+        queue.append(tracks.map(\.id))
+        if wasEmpty { startCurrent() } else { refreshPrescheduled() }
+    }
+
+    public func togglePlayPause() {
+        guard current != nil else { return }
+        if isPlaying {
+            engine.pause()
+            isPlaying = false
+            stopTicker()
+        } else {
+            do {
+                if engine.currentToken == nil { startCurrent(at: position); return }
+                try engine.resume()
+                isPlaying = true
+                startTicker()
+            } catch {
+                message = "Couldn’t resume playback: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func next() {
+        recordIfListenedEnough()
+        guard queue.advance(userInitiated: true) != nil else { return }
+        startCurrent()
+    }
+
+    /// Restarts the current song after 3 s; otherwise goes to the previous one.
+    public func previous() {
+        if engine.currentTime > 3 || queue.position == 0 && queue.repeatMode != .all {
+            seek(to: 0)
+            return
+        }
+        recordIfListenedEnough()
+        queue.back()
+        startCurrent()
+    }
+
+    public func seek(to seconds: Double) {
+        do {
+            try engine.seek(to: min(max(0, seconds), duration))
+            position = engine.currentTime
+            refreshPrescheduled()
+        } catch {
+            message = "Couldn’t seek: \(error.localizedDescription)"
+        }
+    }
+
+    public func toggleShuffle() {
+        queue.setShuffle(!queue.isShuffled)
+        refreshPrescheduled()
+    }
+
+    public func cycleRepeat() {
+        let modes = RepeatMode.allCases
+        queue.repeatMode = modes[(modes.firstIndex(of: queue.repeatMode)! + 1) % modes.count]
+        refreshPrescheduled()
+    }
+
+    public func setRate(_ newRate: Float) {
+        engine.rate = newRate
+        rate = engine.rate
+    }
+
+    // MARK: Engine plumbing
+
+    private func remember(_ tracks: [TrackRow]) {
+        for t in tracks { rows[t.id] = t }
+    }
+
+    /// Starts the queue's current track; unplayable tracks are skipped (each at most once).
+    private func startCurrent(at seconds: Double = 0, attempts: Int = 0) {
+        guard let id = queue.current else { stopEverything(); return }
+        recordedCurrent = false
+        current = rows[id]
+        do {
+            let file = try openFile(id)
+            let token = newToken(for: id)
+            try engine.play(file, from: seconds, token: token)
+            duration = Double(file.length) / file.processingFormat.sampleRate
+            position = seconds
+            outputSampleRate = engine.outputSampleRate
+            isPlaying = true
+            startTicker()
+            refreshPrescheduled()
+        } catch {
+            message = "Can’t play “\(rows[id]?.title ?? "this song")”: \(Self.describe(error))"
+            if attempts + 1 < queue.items.count, queue.advance(userInitiated: true) != nil {
+                startCurrent(attempts: attempts + 1)
+            } else {
+                stopEverything()
+            }
+        }
+    }
+
+    /// Keeps the engine's pre-scheduled next track in line with the queue (gapless).
+    private func refreshPrescheduled() {
+        let wanted = queue.peekNext()
+        let scheduled = engine.prescheduledToken.flatMap { tokenTrack[$0] }
+        if scheduled == wanted, engine.hasPrescheduledNext { return }
+        if engine.hasPrescheduledNext { try? engine.dropPrescheduled() }
+        guard let wanted, let file = try? openFile(wanted) else { return }
+        engine.enqueueNext(file, token: newToken(for: wanted))
+    }
+
+    private func segmentFinished(_ token: Int) {
+        if let finished = tokenTrack[token], !recordedCurrent { record(finished, ms: Int64(duration * 1000)) }
+        tokenTrack[token] = nil
+        guard queue.advance(userInitiated: false) != nil else {
+            stopEverything(keepCurrent: true)
+            return
+        }
+        if let playingToken = engine.currentToken, let playing = tokenTrack[playingToken], playing == queue.current {
+            // Gapless hand-over already happened inside the engine.
+            recordedCurrent = false
+            current = rows[playing]
+            duration = (try? openFile(playing)).map { Double($0.length) / $0.processingFormat.sampleRate } ?? duration
+            position = 0
+            refreshPrescheduled()
+        } else {
+            startCurrent()
+        }
+    }
+
+    private func openFile(_ id: TrackID) throws -> AVAudioFile {
+        guard let location = locate(id) else { throw PlaybackError.notInLibrary }
+        switch location {
+        case .googleDrive:
+            throw PlaybackError.driveNotYetSupported
+        case .local(let path, _, let token):
+            if let token, scopes[token] == nil { scopes[token] = try? SecurityScopedBookmark.open(token) }
+            return try AVAudioFile(forReading: URL(fileURLWithPath: path))
+        }
+    }
+
+    private func newToken(for id: TrackID) -> Int {
+        nextToken += 1
+        tokenTrack[nextToken] = id
+        return nextToken
+    }
+
+    private func recordIfListenedEnough() {
+        guard let id = current?.id, !recordedCurrent, engine.currentTime >= Self.countAsPlayedAfter else { return }
+        record(id, ms: Int64(engine.currentTime * 1000))
+    }
+
+    private func record(_ id: TrackID, ms: Int64) {
+        recordedCurrent = true
+        didPlay(id, ms)
+        onPlayRecorded?()
+    }
+
+    private func stopEverything(keepCurrent: Bool = false) {
+        engine.stop()
+        isPlaying = false
+        stopTicker()
+        position = 0
+        if !keepCurrent { current = nil; duration = 0 }
+    }
+
+    private func startTicker() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let self else { return }
+                self.position = self.engine.currentTime
+                if self.position >= Self.countAsPlayedAfter { self.recordIfListenedEnough() }
+            }
+        }
+    }
+
+    private func stopTicker() {
+        ticker?.cancel()
+        ticker = nil
+    }
+
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case PlaybackError.driveNotYetSupported: return "Google Drive playback arrives in a later build."
+        case PlaybackError.notInLibrary: return "it is no longer in the library."
+        default:
+            let ns = error as NSError
+            if ns.domain == NSOSStatusErrorDomain || ns.domain == "com.apple.coreaudio.avfaudio" {
+                return "this format isn’t supported on this device yet (Ogg Vorbis/Opus arrive later)."
+            }
+            return ns.code == NSFileReadNoSuchFileError || ns.code == NSFileNoSuchFileError
+                ? "the file is missing." : ns.localizedDescription
+        }
+    }
+}
+
+enum PlaybackError: Error {
+    case notInLibrary
+    case driveNotYetSupported
+}
+#endif

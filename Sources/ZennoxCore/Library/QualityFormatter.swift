@@ -30,6 +30,9 @@ public enum QualityFormatter {
         return parts.joined(separator: " · ")
     }
 
+    /// Output device rate, e.g. 48000.0 → "48 kHz".
+    public static func kilohertzText(_ hz: Double) -> String { kilohertz(Int(hz.rounded())) }
+
     static func kilohertz(_ hz: Int) -> String {
         if hz % 1000 == 0 { return "\(hz / 1000) kHz" }
         let tenths = Int((Double(hz) / 100).rounded())

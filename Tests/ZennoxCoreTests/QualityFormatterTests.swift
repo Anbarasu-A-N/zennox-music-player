@@ -21,3 +21,10 @@ final class QualityFormatterTests: XCTestCase {
         XCTAssertEqual(QualityFormatter.duration(ms: nil), "–:––")
     }
 }
+
+final class OutputRateFormatTests: XCTestCase {
+    func testOutputRate() {
+        XCTAssertEqual(QualityFormatter.kilohertzText(48_000), "48 kHz")
+        XCTAssertEqual(QualityFormatter.kilohertzText(44_100.0), "44.1 kHz")
+    }
+}

@@ -16,6 +16,26 @@ public enum SecurityScopedBookmark {
         return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil).base64EncodedString()
     }
 
+    /// Keeps a folder grant open for as long as this object lives (e.g. while its songs play).
+    public final class ScopedAccess {
+        public let url: URL
+        private let started: Bool
+        init(url: URL, started: Bool) { self.url = url; self.started = started }
+        deinit { if started { url.stopAccessingSecurityScopedResource() } }
+    }
+
+    public static func open(_ token: String) throws -> ScopedAccess {
+        guard let data = Data(base64Encoded: token) else { throw FileAccessError.notFound("invalid bookmark") }
+        #if os(macOS)
+        let options: URL.BookmarkResolutionOptions = [.withSecurityScope]
+        #else
+        let options: URL.BookmarkResolutionOptions = []
+        #endif
+        var stale = false
+        let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &stale)
+        return ScopedAccess(url: url, started: url.startAccessingSecurityScopedResource())
+    }
+
     /// Resolves a bookmark, runs `body` with access granted, and returns a refreshed token if the
     /// bookmark went stale (e.g. the folder was moved), which the caller should store.
     public static func withAccess<T>(_ token: String, _ body: (URL) throws -> T) throws -> (result: T, refreshedToken: String?) {
