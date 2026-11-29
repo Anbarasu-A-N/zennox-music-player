@@ -35,25 +35,23 @@ struct ZennoxMusicPlayerApp: App {
     }
 }
 
-/// Controls menu (and iPad keyboard shortcuts), mirroring Apple Music. Play/Pause has no Space
-/// shortcut because a menu shortcut would swallow spaces typed in the search field; the media
-/// keys and Control Center handle play/pause.
+/// Controls menu (and iPad keyboard shortcuts), mirroring Apple Music. Items are never disabled:
+/// macOS builds this menu from state at launch and may not refresh it, so a disabled item could stay
+/// greyed out after playback starts. With nothing playing they simply do nothing. Play/Pause has
+/// no Space shortcut because a menu shortcut would swallow spaces typed in the search field.
 struct PlaybackCommands: Commands {
     let player: PlayerModel?
 
     var body: some Commands {
         CommandMenu("Controls") {
-            Button(player?.isPlaying == true ? "Pause" : "Play") { player?.togglePlayPause() }
-                .disabled(player?.current == nil)
+            Button("Play / Pause") { player?.togglePlayPause() }
             Button("Next") { player?.next() }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
-                .disabled(player?.current == nil)
             Button("Previous") { player?.previous() }
                 .keyboardShortcut(.leftArrow, modifiers: .command)
-                .disabled(player?.current == nil)
             Divider()
-            Button(player?.queue.isShuffled == true ? "Turn Shuffle Off" : "Turn Shuffle On") { player?.toggleShuffle() }
-            Button("Repeat: \(player?.queue.repeatMode.rawValue.capitalized ?? "Off")") { player?.cycleRepeat() }
+            Button("Shuffle On / Off") { player?.toggleShuffle() }
+            Button("Repeat: Off / All / One") { player?.cycleRepeat() }
         }
     }
 }
