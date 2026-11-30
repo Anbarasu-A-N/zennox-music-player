@@ -85,8 +85,16 @@ final class PlaybackLocationTests: XCTestCase {
         XCTAssertEqual(try store.playbackLocation(song), .local(path: "/Music/a.flac", rootPath: "/Music", rootAccessToken: "grant"))
 
         let drive = try store.addSource(kind: .googleDrive, accountID: "0612", displayName: "me")
-        let remote = try store.upsertTrack(TrackInput(externalID: "1AbC", title: "B", codec: .mp3), in: drive)
-        XCTAssertEqual(try store.playbackLocation(remote), .googleDrive(fileID: "1AbC", accountID: "0612"))
+        let remote = try store.upsertTrack(TrackInput(externalID: "1AbC", title: "B", codec: .alac, fileSize: 99, mimeType: "audio/mp4"), in: drive)
+        try store.setRemoteInfo(remote, contentHash: "md5:abc", modified: 1)
+        XCTAssertEqual(try store.playbackLocation(remote),
+                       .googleDrive(DriveFileRef(fileID: "1AbC", accountID: "0612", fileExtension: "m4a", size: 99, md5: "abc")))
+        XCTAssertEqual(DriveFileRef.fileExtension(codec: .pcm, mimeType: "audio/x-aiff"), "aiff")
+
+        try store.removeSource(drive)
+        XCTAssertNil(try store.playbackLocation(remote))
+        XCTAssertEqual(try store.source(kind: .local)?.id, local)
+        XCTAssertNil(try store.source(kind: .googleDrive))
         XCTAssertNil(try store.playbackLocation(TrackID(rawValue: 999)))
     }
 }

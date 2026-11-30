@@ -21,6 +21,15 @@ struct PlayerBar: View {
                     Spacer(minLength: 8)
                     controls
                 }
+                if let progress = player.bufferingProgress {
+                    HStack(spacing: 8) {
+                        Image(systemName: "icloud.and.arrow.down").foregroundStyle(.secondary)
+                        ProgressView(value: progress)
+                        Text("Downloading from Google Drive… \(Int(progress * 100))%")
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                } else {
                 HStack(spacing: 8) {
                     Text(QualityFormatter.duration(ms: Int64((scrubbing ?? player.position) * 1000)))
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -35,6 +44,7 @@ struct PlayerBar: View {
                     .accessibilityLabel("Playback position")
                     Text("-" + QualityFormatter.duration(ms: Int64(max(0, player.duration - (scrubbing ?? player.position)) * 1000)))
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
                 }
                 Text(qualityLine(track))
                     .font(.caption2).monospacedDigit().foregroundStyle(.secondary)

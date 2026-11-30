@@ -1,0 +1,4 @@
+// Copy to Google.local.xcconfig (git-ignored) and fill in your Desktop-app OAuth client.
+// Installed-app client secrets are not confidential (Google's own guidance), but keep them out of git anyway.
+ZENNOX_GOOGLE_CLIENT_ID = 1234567890-abc.apps.googleusercontent.com
+ZENNOX_GOOGLE_CLIENT_SECRET = GOCSPX-replace-me

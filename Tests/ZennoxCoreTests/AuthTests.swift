@@ -192,6 +192,15 @@ final class TokenManagerTests: XCTestCase {
         XCTAssertFalse(signedIn)
     }
 
+    func testExchangeUsesThisSignInsRedirect() async throws {
+        let store = InMemorySecureStore(), clock = TestClock()
+        let transport = FakeTransport { _ in (200, self.tokenJSON("ya29.x", refresh: "1//g")) }
+        let manager = makeManager(transport, store, clock)
+        try await manager.completeSignIn(code: "c", verifier: "v", redirectURI: "http://127.0.0.1:54321/callback")
+        let body = String(data: transport.requests.first?.httpBody ?? Data(), encoding: .utf8) ?? ""
+        XCTAssertTrue(body.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A54321%2Fcallback"), body)
+    }
+
     func testNotSignedIn() async {
         let manager = makeManager(FakeTransport { _ in (500, "") }, InMemorySecureStore(), TestClock())
         do { _ = try await manager.validAccessToken(); XCTFail() } catch { XCTAssertEqual(error as? OAuthError, .notSignedIn) }

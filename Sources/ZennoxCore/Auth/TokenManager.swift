@@ -73,8 +73,10 @@ public actor GoogleTokenManager {
     public var hasStoredGrant: Bool { storedRefreshToken() != nil }
 
     /// Exchanges the Picker's authorization code. Each Picker run returns a fresh grant; the newest is kept.
-    public func completeSignIn(code: String, verifier: String) async throws {
-        let (data, response) = try await transport.send(GoogleOAuth.tokenExchangeRequest(config, code: code, verifier: verifier))
+    /// `redirectURI` must equal the one used in the authorization request (the loopback port differs per sign-in).
+    public func completeSignIn(code: String, verifier: String, redirectURI: String? = nil) async throws {
+        let exchangeConfig = redirectURI.map { GoogleOAuthConfig(clientID: config.clientID, clientSecret: config.clientSecret, redirectURI: $0) } ?? config
+        let (data, response) = try await transport.send(GoogleOAuth.tokenExchangeRequest(exchangeConfig, code: code, verifier: verifier))
         let token = try GoogleOAuth.parseTokenResponse(data, status: response.statusCode)
         if let refresh = token.refreshToken { try store.write(storeKey, refresh) }
         accept(token)

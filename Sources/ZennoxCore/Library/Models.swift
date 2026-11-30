@@ -110,8 +110,35 @@ public struct RemoteTrack: Equatable, Sendable {
 public enum PlaybackLocation: Equatable, Sendable {
     /// A local file. `rootPath` + `rootAccessToken` identify the folder grant that opens it.
     case local(path: String, rootPath: String?, rootAccessToken: String?)
-    /// A Google Drive file, read through the Drive API.
-    case googleDrive(fileID: String, accountID: String)
+    /// A Google Drive file, read through the Drive API and cached locally for playback.
+    case googleDrive(DriveFileRef)
+}
+
+/// What the player needs to fetch a Drive file and check it arrived intact.
+public struct DriveFileRef: Equatable, Sendable {
+    public let fileID: String
+    public let accountID: String
+    /// Extension for the cached copy, so Apple's decoders recognise the format.
+    public let fileExtension: String
+    public let size: Int64?
+    /// Hex MD5 from Drive (md5Checksum), if known.
+    public let md5: String?
+
+    public init(fileID: String, accountID: String, fileExtension: String, size: Int64?, md5: String?) {
+        self.fileID = fileID; self.accountID = accountID; self.fileExtension = fileExtension; self.size = size; self.md5 = md5
+    }
+
+    /// Extension from the decoded codec (and MIME type for PCM, which can be WAV or AIFF).
+    public static func fileExtension(codec: Codec, mimeType: String?) -> String {
+        switch codec {
+        case .flac: return "flac"
+        case .alac, .aac: return "m4a"
+        case .mp3: return "mp3"
+        case .vorbis, .opus: return "ogg"
+        case .pcm: return (mimeType ?? "").contains("aif") ? "aiff" : "wav"
+        case .unknown: return "bin"
+        }
+    }
 }
 
 public struct TrackSummary: Equatable, Sendable {

@@ -1,0 +1,6 @@
+// Google OAuth client for Drive. Empty by default: Drive shows "isn't set up in this build".
+// CI writes Google.local.xcconfig (git-ignored) from the GOOGLE_OAUTH_CLIENT_JSON secret.
+// For a local build, create Google.local.xcconfig yourself from Google.local.xcconfig.example.
+ZENNOX_GOOGLE_CLIENT_ID =
+ZENNOX_GOOGLE_CLIENT_SECRET =
+#include? "Google.local.xcconfig"

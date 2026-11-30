@@ -125,15 +125,32 @@ extension LibraryStore {
 
     public func playbackLocation(_ track: TrackID) throws -> PlaybackLocation? {
         guard let r = try database.query("""
-            SELECT t.path, t.external_id, s.kind, s.account_id, r.display_path, r.access_token
+            SELECT t.path, t.external_id, t.codec, t.mime_type, t.file_size, t.content_hash,
+                   s.kind, s.account_id, r.display_path, r.access_token
             FROM track t JOIN source s ON s.id = t.source_id LEFT JOIN library_root r ON r.id = t.root_id
             WHERE t.id = ?;
             """, [.int(track.rawValue)]).first else { return nil }
         if r.text("kind") == SourceKind.googleDrive.rawValue, let id = r.text("external_id") {
-            return .googleDrive(fileID: id, accountID: r.text("account_id") ?? "")
+            let codec = Codec(rawValue: r.text("codec") ?? "") ?? .unknown
+            let hash = r.text("content_hash").flatMap { $0.hasPrefix("md5:") ? String($0.dropFirst(4)) : nil }
+            return .googleDrive(DriveFileRef(fileID: id, accountID: r.text("account_id") ?? "",
+                                             fileExtension: DriveFileRef.fileExtension(codec: codec, mimeType: r.text("mime_type")),
+                                             size: r.int("file_size"), md5: hash))
         }
         guard let path = r.text("path") else { return nil }
         return .local(path: path, rootPath: r.text("display_path"), rootAccessToken: r.text("access_token"))
+    }
+
+    /// Removes a whole source (e.g. disconnecting Google Drive): its library rows, favorites and
+    /// playlist entries go; the files themselves (local or in Drive) are never touched.
+    public func removeSource(_ source: SourceID) throws {
+        try database.run("DELETE FROM source WHERE id = ?;", [.int(source.rawValue)])
+    }
+
+    public func source(kind: SourceKind) throws -> (id: SourceID, accountID: String, displayName: String)? {
+        guard let r = try database.query("SELECT id, account_id, display_name FROM source WHERE kind = ? ORDER BY id LIMIT 1;",
+                                         [.text(kind.rawValue)]).first, let id = r.int("id") else { return nil }
+        return (SourceID(rawValue: id), r.text("account_id") ?? "", r.text("display_name") ?? "")
     }
 
     // MARK: Search

@@ -55,6 +55,9 @@ public final class AppModel {
     #if canImport(AVFoundation)
     public let player: PlayerModel
     #endif
+    #if canImport(AuthenticationServices) && canImport(Network)
+    public let drive: DriveController
+    #endif
 
     private let store: LibraryStore
     private let databasePath: String
@@ -70,6 +73,14 @@ public final class AppModel {
         player = PlayerModel(locate: { try? library.playbackLocation($0) },
                              didPlay: { id, ms in try? library.recordPlay(id, msPlayed: ms) })
         player.onPlayRecorded = { [weak self] in self?.reload() }
+        #endif
+        #if canImport(AuthenticationServices) && canImport(Network)
+        let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        drive = DriveController(store: library, cacheDirectory: caches.appendingPathComponent("Zennox/Drive", isDirectory: true))
+        #if canImport(AVFoundation)
+        player.driveCache = drive.cache
+        #endif
+        drive.onLibraryChanged = { [weak self] in self?.reload() }
         #endif
         reload()
     }

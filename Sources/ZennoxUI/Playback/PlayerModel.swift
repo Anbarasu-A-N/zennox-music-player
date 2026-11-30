@@ -16,6 +16,12 @@ public final class PlayerModel {
     public private(set) var rate: Float = 1
     public private(set) var outputSampleRate: Double = 0
     public var message: String?
+    /// 0…1 while a Google Drive song is being fetched before it can play.
+    public private(set) var bufferingProgress: Double?
+    /// Set by the app when Google Drive is connected.
+    @ObservationIgnored public var driveCache: DriveFileCache?
+    @ObservationIgnored private var download: Task<Void, Never>?
+    @ObservationIgnored private var prefetching: String?
 
     @ObservationIgnored private let engine = AudioEngine()
     @ObservationIgnored private let locate: (TrackID) -> PlaybackLocation?
@@ -153,6 +159,9 @@ public final class PlayerModel {
     /// Starts the queue's current track; unplayable tracks are skipped (each at most once).
     private func startCurrent(at seconds: Double = 0, attempts: Int = 0) {
         guard let id = queue.current else { stopEverything(); return }
+        download?.cancel()
+        download = nil
+        bufferingProgress = nil
         recordedCurrent = false
         current = rows[id]
         do {
@@ -166,6 +175,8 @@ public final class PlayerModel {
             startTicker()
             refreshPrescheduled()
             publishNowPlaying()
+        } catch PlaybackError.needsDownload(let ref) {
+            beginDownload(ref, for: id, resumeAt: seconds, attempts: attempts)
         } catch {
             message = "Can’t play “\(rows[id]?.title ?? "this song")”: \(Self.describe(error))"
             if attempts + 1 < queue.items.count, queue.advance(userInitiated: true) != nil {
@@ -176,14 +187,68 @@ public final class PlayerModel {
         }
     }
 
-    /// Keeps the engine's pre-scheduled next track in line with the queue (gapless).
+    /// A Drive song isn't cached yet: fetch it (showing progress), then play it if it's still current.
+    private func beginDownload(_ ref: DriveFileRef, for id: TrackID, resumeAt seconds: Double, attempts: Int) {
+        guard let cache = driveCache else {
+            message = "Connect Google Drive in Sources to play this song."
+            stopEverything(keepCurrent: true)
+            return
+        }
+        engine.stop()
+        isPlaying = false
+        stopTicker()
+        bufferingProgress = 0
+        duration = Double(rows[id]?.durationMs ?? 0) / 1000
+        position = seconds
+        publishNowPlaying()
+        download = Task { [weak self] in
+            do {
+                _ = try await cache.fetch(ref) { fraction in
+                    Task { @MainActor in
+                        if self?.queue.current == id { self?.bufferingProgress = fraction }
+                    }
+                }
+                guard let self, !Task.isCancelled, self.queue.current == id else { return }
+                self.bufferingProgress = nil
+                self.startCurrent(at: seconds, attempts: attempts)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self, self.queue.current == id else { return }
+                self.bufferingProgress = nil
+                self.message = "Couldn’t download “\(self.rows[id]?.title ?? "this song")” from Google Drive: \(Self.describe(error))"
+                if self.queue.advance(userInitiated: true) != nil { self.startCurrent() } else { self.stopEverything(keepCurrent: true) }
+            }
+        }
+    }
+
+    /// Keeps the engine's pre-scheduled next track in line with the queue (gapless). A Drive song
+    /// that isn't cached yet is fetched in the background and scheduled once it arrives.
     private func refreshPrescheduled() {
         let wanted = queue.peekNext()
         let scheduled = engine.prescheduledToken.flatMap { tokenTrack[$0] }
         if scheduled == wanted, engine.hasPrescheduledNext { return }
         if engine.hasPrescheduledNext { try? engine.dropPrescheduled() }
-        guard let wanted, let file = try? openFile(wanted) else { return }
-        engine.enqueueNext(file, token: newToken(for: wanted))
+        guard let wanted else { return }
+        do {
+            let file = try openFile(wanted)
+            engine.enqueueNext(file, token: newToken(for: wanted))
+        } catch PlaybackError.needsDownload(let ref) {
+            prefetch(ref, for: wanted)
+        } catch {
+            return
+        }
+    }
+
+    private func prefetch(_ ref: DriveFileRef, for id: TrackID) {
+        guard let cache = driveCache, prefetching != ref.fileID else { return }
+        prefetching = ref.fileID
+        Task { [weak self] in
+            _ = try? await cache.fetch(ref)
+            guard let self else { return }
+            self.prefetching = nil
+            if self.queue.peekNext() == id { self.refreshPrescheduled() }
+        }
     }
 
     private func segmentFinished(_ token: Int) {
@@ -209,8 +274,9 @@ public final class PlayerModel {
     private func openFile(_ id: TrackID) throws -> AVAudioFile {
         guard let location = locate(id) else { throw PlaybackError.notInLibrary }
         switch location {
-        case .googleDrive:
-            throw PlaybackError.driveNotYetSupported
+        case .googleDrive(let ref):
+            guard let url = driveCache?.cachedURL(ref) else { throw PlaybackError.needsDownload(ref) }
+            return try AVAudioFile(forReading: url)
         case .local(let path, _, let token):
             if let token, scopes[token] == nil { scopes[token] = try? SecurityScopedBookmark.open(token) }
             return try AVAudioFile(forReading: URL(fileURLWithPath: path))
@@ -235,6 +301,9 @@ public final class PlayerModel {
     }
 
     private func stopEverything(keepCurrent: Bool = false) {
+        download?.cancel()
+        download = nil
+        bufferingProgress = nil
         engine.stop()
         isPlaying = false
         stopTicker()
@@ -300,7 +369,6 @@ public final class PlayerModel {
 
     static func describe(_ error: Error) -> String {
         switch error {
-        case PlaybackError.driveNotYetSupported: return "Google Drive playback arrives in a later build."
         case PlaybackError.notInLibrary: return "it is no longer in the library."
         default:
             let ns = error as NSError
@@ -315,6 +383,6 @@ public final class PlayerModel {
 
 enum PlaybackError: Error {
     case notInLibrary
-    case driveNotYetSupported
+    case needsDownload(DriveFileRef)
 }
 #endif

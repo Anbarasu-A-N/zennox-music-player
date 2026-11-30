@@ -158,6 +158,66 @@ struct FoldersView: View {
     }
 }
 
+#if canImport(AuthenticationServices) && canImport(Network)
+struct DriveSection: View {
+    let drive: DriveController
+    @State private var confirmDisconnect = false
+
+    var body: some View {
+        Section {
+            switch drive.status {
+            case .notConfigured:
+                Label("Google Drive isn’t set up in this build.", systemImage: "icloud.slash")
+                    .foregroundStyle(.secondary)
+            case .disconnected:
+                Button { drive.pickSongs() } label: { Label("Connect Google Drive…", systemImage: "icloud") }
+                    .disabled(drive.isWorking)
+            case .connected(let account):
+                Label(account, systemImage: "person.crop.circle")
+                Button { drive.pickSongs() } label: { Label("Add Songs from Drive…", systemImage: "plus") }
+                    .disabled(drive.isWorking)
+                Button { drive.refresh() } label: { Label("Check for Changes", systemImage: "arrow.clockwise") }
+                    .disabled(drive.isWorking)
+                Button(role: .destructive) { confirmDisconnect = true } label: {
+                    Label("Disconnect…", systemImage: "xmark.circle")
+                }
+                .disabled(drive.isWorking)
+            case .needsSignIn(let account):
+                Label("\(account): sign-in expired", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(ZennoxTheme.warning)
+                Button { drive.pickSongs() } label: { Label("Sign In Again…", systemImage: "person.badge.key") }
+                    .disabled(drive.isWorking)
+                Button(role: .destructive) { confirmDisconnect = true } label: { Label("Disconnect…", systemImage: "xmark.circle") }
+            }
+            if drive.isWorking {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(drive.message ?? "Working…").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel") { drive.cancelSignIn() }.buttonStyle(.borderless)
+                }
+            } else if let message = drive.message {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Google Drive")
+        } footer: {
+            Text("Zennox can open only the songs you pick in Google’s picker. Open a folder there and Shift- or ⌘-click to pick many songs. Songs play from a local copy that Zennox downloads; nothing is ever uploaded, changed or deleted in your Drive.")
+        }
+        .confirmationDialog("Disconnect Google Drive?", isPresented: $confirmDisconnect) {
+            Button("Disconnect", role: .destructive) { drive.disconnect() }
+        } message: {
+            Text("Zennox’s access is revoked and your Drive songs leave the library, with their favorites and playlist entries. Your files in Drive are not touched.")
+        }
+        .alert("Google Drive", isPresented: Binding(get: { drive.errorMessage != nil }, set: { if !$0 { drive.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(drive.errorMessage ?? "")
+        }
+    }
+}
+#endif
+
 struct SourcesView: View {
     let model: AppModel
     let onAddFolder: () -> Void
@@ -189,9 +249,9 @@ struct SourcesView: View {
             } footer: {
                 Text("Zennox reads only the folders you add. Removing a folder removes it from the library; your files are never changed or deleted.")
             }
-            Section("Google Drive") {
-                Text("Coming in the next build.").foregroundStyle(.secondary)
-            }
+            #if canImport(AuthenticationServices) && canImport(Network)
+            DriveSection(drive: model.drive)
+            #endif
         }
         .navigationTitle("Sources")
         .confirmationDialog("Remove this folder from the library?", isPresented: Binding(

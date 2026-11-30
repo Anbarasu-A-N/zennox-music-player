@@ -10,6 +10,11 @@ options:
 packages:
   Zennox:
     path: ../..
+# Google OAuth client: Config/Google.xcconfig includes the optional, git-ignored
+# Config/Google.local.xcconfig that CI writes from the GOOGLE_OAUTH_CLIENT_JSON repository secret.
+configFiles:
+  Debug: Config/Google.xcconfig
+  Release: Config/Google.xcconfig
 settings:
   base:
     MARKETING_VERSION: "0.1.0"
@@ -42,7 +47,13 @@ targets:
         com.apple.security.app-sandbox: true
         com.apple.security.files.user-selected.read-only: true   # only folders you pick
         com.apple.security.files.bookmarks.app-scope: true        # remember those folders
-        com.apple.security.network.client: true                   # Google Drive (next build)
+        com.apple.security.network.client: true                   # Google Drive API
+        com.apple.security.network.server: true                   # OAuth redirect on 127.0.0.1 only
+    info:
+      path: macOS/Info.plist
+      properties:
+        ZennoxGoogleClientID: $(ZENNOX_GOOGLE_CLIENT_ID)
+        ZennoxGoogleClientSecret: $(ZENNOX_GOOGLE_CLIENT_SECRET)
   ZennoxMusicPlayer-iOS:
     type: application
     platform: iOS
@@ -64,3 +75,5 @@ targets:
       path: iOS/Info.plist
       properties:
         UIBackgroundModes: [audio]
+        ZennoxGoogleClientID: $(ZENNOX_GOOGLE_CLIENT_ID)
+        ZennoxGoogleClientSecret: $(ZENNOX_GOOGLE_CLIENT_SECRET)

@@ -30,6 +30,16 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Google OAuth client (from repository secret; never committed or printed)
+        env:
+          GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.GOOGLE_OAUTH_CLIENT_JSON }}
+        run: |
+          if [ -n "$GOOGLE_OAUTH_CLIENT_JSON" ]; then
+            python3 -c 'import json,os; c=json.loads(os.environ["GOOGLE_OAUTH_CLIENT_JSON"])["installed"]; open("apps/apple/Config/Google.local.xcconfig","w").write("ZENNOX_GOOGLE_CLIENT_ID = %s\nZENNOX_GOOGLE_CLIENT_SECRET = %s\n" % (c["client_id"], c.get("client_secret","")))'
+            echo "Google Drive: enabled in this build"
+          else
+            echo "::warning::GOOGLE_OAUTH_CLIENT_JSON secret not set: Google Drive is disabled in this build"
+          fi
       - name: Generate Xcode project
         run: brew install xcodegen && cd apps/apple && xcodegen generate
       - name: Build macOS app (universal, ad-hoc signed, sandboxed)
@@ -49,6 +59,11 @@ jobs:
           APP="apps/apple/build/Build/Products/Release/Zennox Music Player.app"
           codesign --verify --deep --strict "$APP"
           codesign -d --entitlements - "$APP"
+          if plutil -p "$APP/Contents/Info.plist" | grep -q '"ZennoxGoogleClientID" => ".*apps.googleusercontent.com"'; then
+            echo "Google client ID present in the macOS app"
+          else
+            echo "::warning::macOS app has no Google client ID (Drive disabled)"
+          fi
           lipo -archs "$APP/Contents/MacOS/Zennox Music Player"
           IOS_APP="apps/apple/build-ios/Build/Products/Debug-iphonesimulator/Zennox Music Player.app"
           if plutil -p "$IOS_APP/Info.plist" | grep -A2 UIBackgroundModes | grep -q audio; then
