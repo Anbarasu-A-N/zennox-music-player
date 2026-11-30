@@ -72,7 +72,6 @@ public final class AppModel {
         #if canImport(AVFoundation)
         player = PlayerModel(locate: { try? library.playbackLocation($0) },
                              didPlay: { id, ms in try? library.recordPlay(id, msPlayed: ms) })
-        player.onPlayRecorded = { [weak self] in self?.reload() }
         #endif
         #if canImport(AuthenticationServices) && canImport(Network)
         let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -80,6 +79,12 @@ public final class AppModel {
         #if canImport(AVFoundation)
         player.driveCache = drive.cache
         #endif
+        #endif
+        // Callbacks that capture self go last: Swift requires every stored property to be set first.
+        #if canImport(AVFoundation)
+        player.onPlayRecorded = { [weak self] in self?.reload() }
+        #endif
+        #if canImport(AuthenticationServices) && canImport(Network)
         drive.onLibraryChanged = { [weak self] in self?.reload() }
         #endif
         reload()

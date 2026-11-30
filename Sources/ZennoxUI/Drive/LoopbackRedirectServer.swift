@@ -5,6 +5,20 @@ import Network
 /// One-shot HTTP listener on 127.0.0.1 (random port) that receives Google's OAuth redirect, as
 /// Google recommends for installed apps. Accepts only GET /callback; everything else gets a page
 /// and is ignored. Never reachable from other machines.
+/// Thread-safe "first caller wins" flag, so a continuation is resumed exactly once.
+private final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.withLock {
+            if claimed { return false }
+            claimed = true
+            return true
+        }
+    }
+}
+
 final class LoopbackRedirectServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "com.anbarasu.zennox.oauth-loopback")
@@ -21,16 +35,14 @@ final class LoopbackRedirectServer: @unchecked Sendable {
     /// Starts listening; returns the port the redirect URI must use.
     func start() async throws -> UInt16 {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt16, Error>) in
-            var resumed = false
+            let once = OnceFlag()
             listener.stateUpdateHandler = { [weak self] state in
-                guard let self, !resumed else { return }
+                guard let self else { return }
                 switch state {
                 case .ready:
-                    resumed = true
-                    continuation.resume(returning: self.listener.port?.rawValue ?? 0)
+                    if once.claim() { continuation.resume(returning: self.listener.port?.rawValue ?? 0) }
                 case .failed(let error):
-                    resumed = true
-                    continuation.resume(throwing: error)
+                    if once.claim() { continuation.resume(throwing: error) }
                 default:
                     break
                 }
