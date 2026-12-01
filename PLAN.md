@@ -3,6 +3,7 @@
 Stack: ADR-0001. Order = riskiest assumption first. Each slice < ~200 changed lines where possible;
 big slices are split during build. "Check" is the gate.
 
+
 ## Repository layout
 ```
 zennox-music-player/
